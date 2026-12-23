@@ -1,11 +1,11 @@
 // ネットがなくても開けるように、アプリのファイルを端末に保存しておく係。
 // 保存したものをすぐ表示し、ネットがあれば うらで新しい版を取っておく（次に開いたとき新しくなる）。
 const PREFIX = 'origami-tsuru-';
-const CACHE = PREFIX + 'v1'; // ファイルの構成を変えたら v2, v3… と上げる
+const CACHE = PREFIX + 'v2'; // ファイルの構成を変えたら v2, v3… と上げる
 const FILES = ['./', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   // 同じサイトにある ほかのアプリの保存データには さわらない

@@ -2,17 +2,14 @@
 (function () {
   'use strict';
   const T = THREE;
-  const ORI = buildOrigami(T);
 
-  // ---------- 作品のデータ（新しい作品を足すときは ここに追加） ----------
-  const WORK = {
-    name: 'つる',
-    paper: { front: 0xfffdf7, back: 0xe9435a }, // 表（しろ）と うら（いろ）
-    start: { text: 'おりがみを 1まい よういしてね', note: 'しろい めんを うえに おこう' },
-    steps: ORI.steps,
-    step0: ORI.step0,
-    facePoints: ORI.facePoints,
-  };
+  // ---------- 作品 ----------
+  const START = { text: 'おりがみを 1まい よういしてね', note: 'しろい めんを うえに おこう' };
+  const built = {}; // 一度開いた作品は、折り方の計算結果をとっておく
+  function load(work) {
+    return built[work.id] || (built[work.id] = Object.assign({}, work, buildOrigami(T, work.recipe)));
+  }
+  let WORK = null, N = 0; // いま開いている作品と、その手順の数
 
   // ---------- 画面の部品 ----------
   const $ = id => document.getElementById(id);
@@ -20,8 +17,7 @@
   const capNum = $('capNum'), capText = $('capText'), capNote = $('capNote');
   const dots = $('dots'), pill = $('pill'), legend = $('legend'), done = $('done');
   const btnPrev = $('prev'), btnReplay = $('replay'), btnNext = $('next'), btnView = $('view');
-  const N = WORK.steps.length;
-  for (let i = 0; i <= N; i++) { const d = document.createElement('span'); dots.appendChild(d); }
+  const home = $('home'), btnHome = $('toHome');
 
   // ---------- Three.js ----------
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
@@ -33,15 +29,15 @@
   const sun = new T.DirectionalLight(0xffffff, 0.55);
   scene.add(sun);
 
-  const MAXF = 160, MAXV = 24;
+  const MAXF = 600, MAXV = 24;
   const triPos = new Float32Array(MAXF * MAXV * 3 * 3);
   const triNor = new Float32Array(MAXF * MAXV * 3 * 3);
   const paperGeo = new T.BufferGeometry();
   paperGeo.setAttribute('position', new T.BufferAttribute(triPos, 3).setUsage(T.DynamicDrawUsage));
   paperGeo.setAttribute('normal', new T.BufferAttribute(triNor, 3).setUsage(T.DynamicDrawUsage));
   const matOpts = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
-  const frontMesh = new T.Mesh(paperGeo, new T.MeshLambertMaterial(Object.assign({ color: WORK.paper.front, side: T.FrontSide }, matOpts)));
-  const backMesh = new T.Mesh(paperGeo, new T.MeshLambertMaterial(Object.assign({ color: WORK.paper.back, side: T.BackSide }, matOpts)));
+  const frontMesh = new T.Mesh(paperGeo, new T.MeshLambertMaterial(Object.assign({ color: 0xffffff, side: T.FrontSide }, matOpts)));
+  const backMesh = new T.Mesh(paperGeo, new T.MeshLambertMaterial(Object.assign({ color: 0xffffff, side: T.BackSide }, matOpts)));
   frontMesh.frustumCulled = backMesh.frustumCulled = false;
   scene.add(frontMesh, backMesh);
   const linePos = new Float32Array(MAXF * MAXV * 2 * 3);
@@ -77,6 +73,29 @@
     paperGeo.attributes.normal.needsUpdate = true;
     lineGeo.setDrawRange(0, li / 3);
     lineGeo.attributes.position.needsUpdate = true;
+  }
+
+  // 顔など、ペンで描きこむ しるし
+  const markGroup = new T.Group();
+  scene.add(markGroup);
+  const markGeo = new T.CircleGeometry(1, 32), markMat = new T.MeshBasicMaterial({ color: 0x3d2f25 });
+  function drawMarks(ph, t) {
+    if (markGroup.userData.ph !== ph) {
+      markGroup.userData.ph = ph;
+      markGroup.clear();
+      let top = 0;
+      if (ph.marks.length) ph.faces.forEach(fr => WORK.facePoints(fr, 0).forEach(p => { top = Math.max(top, p.z); }));
+      ph.marks.forEach(m => {
+        const mesh = new T.Mesh(markGeo, markMat);
+        mesh.position.set(m.x, m.y, top + 0.004);
+        mesh.userData = m;
+        markGroup.add(mesh);
+      });
+    }
+    markGroup.children.forEach((mesh, i) => {
+      const k = Math.max(0.001, Math.min(1, t * 2 - i * 0.4)); // 1つずつ順番に描く
+      mesh.scale.set(mesh.userData.rx * k, mesh.userData.ry * k, 1);
+    });
   }
 
   // 折り線のガイド：谷折り＝青い点線、山折り＝赤い一点鎖線（太く見えるよう、細長い板で描く）
@@ -143,6 +162,8 @@
   function aimAt(ph) {
     const b = phaseBounds(ph);
     camGoal.copy(b.center);
+    const sv = stepIdx > 0 && WORK.steps[stepIdx - 1].view;
+    if (sv && sv.lower) camGoal.y += b.radius * sv.lower; // 完成の文字と重ならないように、少し下に映す
     const vf = camera.fov * Math.PI / 180;
     const hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
     camDistGoal = b.radius / Math.sin(Math.min(vf, hf) / 2) * 1.08;
@@ -168,7 +189,7 @@
   // ---------- 再生 ----------
   let stepIdx = 0;       // 0 = はじめ、1..N = 手順
   let timeline = [];     // [{type, phase, dur}]
-  let tlIdx = 0, tlTime = 0, playing = false, curPhase = WORK.step0;
+  let tlIdx = 0, tlTime = 0, playing = false, curPhase = null;
   const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
   function buildTimeline(step) {
@@ -184,8 +205,8 @@
     frozen = false;
     stepIdx = Math.max(0, Math.min(N, i));
     autoSpin = false;
-    const formed = stepIdx >= N - 1; // 羽を広げる手順からは、資料の図と同じ ななめ上から見る
-    view.yawGoal = formed ? 50 : -16; view.pitchGoal = formed ? 25 : 14;
+    const v = (stepIdx > 0 && WORK.steps[stepIdx - 1].view) || { yaw: -16, pitch: 14 };
+    view.yawGoal = v.yaw; view.pitchGoal = v.pitch;
     done.classList.remove('show');
     if (stepIdx === 0) {
       timeline = []; playing = false; curPhase = WORK.step0;
@@ -213,8 +234,8 @@
     document.body.classList.toggle('start', stepIdx === 0);
     if (stepIdx === 0) {
       capNum.textContent = '★';
-      capText.textContent = WORK.start.text;
-      capNote.textContent = WORK.start.note;
+      capText.textContent = START.text;
+      capNote.textContent = START.note;
       legend.classList.remove('show');
       pill.classList.remove('show');
     } else {
@@ -225,7 +246,6 @@
     }
     capNote.style.display = capNote.textContent ? '' : 'none';
     [...dots.children].forEach((d, i) => d.classList.toggle('on', i <= stepIdx));
-    btnPrev.disabled = stepIdx === 0;
     btnNext.querySelector('.lbl').textContent = stepIdx === 0 ? 'はじめる' : stepIdx === N ? 'さいしょから' : 'つぎへ';
     btnReplay.disabled = stepIdx === 0;
   }
@@ -233,6 +253,8 @@
   let last = performance.now();
   let frozen = false;
   function frame(now) {
+    requestAnimationFrame(frame);
+    if (!WORK) { last = now; return; } // 選ぶ画面の間は3Dを止めて、電池を節約する
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     let t = 1;
@@ -254,26 +276,27 @@
       setGuideOpacity(0);
     }
     drawPhase(curPhase, t);
+    drawMarks(curPhase, t);
     updateCamera(dt, false);
     renderer.render(scene, camera);
-    requestAnimationFrame(frame);
   }
   function onStepEnd() {
     pill.classList.remove('show');
     if (stepIdx === N) {
       done.classList.add('show');
-      autoSpin = true;
+      autoSpin = WORK.spin;
     }
   }
 
   // ---------- ボタン ----------
   btnNext.addEventListener('click', () => goStep(stepIdx === N ? 0 : stepIdx + 1));
-  btnPrev.addEventListener('click', () => goStep(stepIdx - 1));
+  btnPrev.addEventListener('click', () => stepIdx === 0 ? goHome() : goStep(stepIdx - 1));
   btnReplay.addEventListener('click', () => goStep(stepIdx));
   btnView.addEventListener('click', () => { view.userYaw = 0; view.userPitch = 0; view.zoom = 1; autoSpin = false; });
   window.addEventListener('keydown', e => {
+    if (!WORK) return; // 選ぶ画面では、ふつうのボタン操作にまかせる
     if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); btnNext.click(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (!btnPrev.disabled) btnPrev.click(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); btnPrev.click(); }
     else if (e.key === ' ' || e.key === 'r') { e.preventDefault(); if (!btnReplay.disabled) btnReplay.click(); }
   });
 
@@ -316,14 +339,53 @@
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    aimAt(curPhase);
+    if (curPhase) aimAt(curPhase);
   }
   new ResizeObserver(resize).observe(stage);
   resize();
-  goStep(0);
-  updateCamera(0, true);
+
+  // ---------- 作品を選ぶ画面 ----------
+  const LEVEL = { 1: 'かんたん', 2: 'ふつう', 3: 'むずかしい' };
+  const grid = $('works');
+  WORKS.forEach(w => {
+    const b = document.createElement('button');
+    b.className = 'card';
+    const img = document.createElement('img'), name = document.createElement('span'), lv = document.createElement('span');
+    img.src = THUMBS[w.id] || ''; img.alt = '';
+    name.className = 'name'; name.textContent = w.name;
+    lv.className = 'lv lv' + w.level; lv.textContent = LEVEL[w.level];
+    b.append(img, name, lv);
+    b.addEventListener('click', () => { location.hash = w.id; });
+    grid.appendChild(b);
+  });
+  // どの作品を開いているかを URL の # で表す（スマホの「戻る」で選ぶ画面に戻れる）
+  function goHome() {
+    if (location.hash) location.hash = ''; else route();
+  }
+  function route() {
+    const w = WORKS.find(x => '#' + x.id === location.hash);
+    document.body.classList.toggle('home', !w);
+    home.hidden = !!w;
+    if (!w) { WORK = null; playing = false; curPhase = null; return; }
+    WORK = load(w);
+    N = WORK.steps.length;
+    dots.replaceChildren(...Array.from({ length: N + 1 }, () => document.createElement('span')));
+    frontMesh.material.color.setHex(w.paper.front);
+    backMesh.material.color.setHex(w.paper.back);
+    btnView.click();
+    view.yaw = -16; view.pitch = 14;
+    resize();
+    goStep(0);
+    resize();
+    updateCamera(0, true);
+  }
+  btnHome.addEventListener('click', goHome);
+  window.addEventListener('hashchange', route);
+  route();
   requestAnimationFrame(frame);
 
   // テスト用（画面には関係なし）
-  window.__origami = { pause: () => { frozen = true; }, goStep, finish: () => { if (!timeline.length) return; tlIdx = timeline.length - 1; enterItem(); tlTime = 1e9; }, seek: (i, t) => { tlIdx = i; tlTime = t; enterItem(); }, get timeline() { return timeline; } };
+  window.__origami = {
+    show: () => { goStep(N); onStepEnd(); autoSpin = false; tlIdx = timeline.length - 1; enterItem(); playing = false; view.yaw = view.yawGoal; view.pitch = view.pitchGoal; resize(); updateCamera(0, true); },
+    pause: () => { frozen = true; }, goStep, finish: () => { if (!timeline.length) return; tlIdx = timeline.length - 1; enterItem(); tlTime = 1e9; }, seek: (i, t) => { tlIdx = i; tlTime = t; enterItem(); }, get timeline() { return timeline; } };
 })();

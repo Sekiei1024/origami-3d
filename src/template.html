@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#fff3e2">
-<meta name="description" content="つるの折り方を、3Dのアニメーションで1つずつ見られるアプリ。ネットがなくても使えます。">
+<meta name="description" content="おりがみの折り方を、3Dのアニメーションで1つずつ見られるアプリ。ネットがなくても使えます。">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="おりがみ3D">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<title>おりがみ 3D ― つる</title>
+<title>おりがみ 3D</title>
 <style>
   :root {
     --bg1: #fff7ea; --bg2: #ffe7d1;
@@ -96,13 +96,14 @@
     transition: opacity .4s, transform .5s cubic-bezier(.2,1.6,.4,1); white-space: nowrap;
   }
   #done.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  #view {
-    position: absolute; right: 10px; top: 10px; width: 60px; height: 60px; border-radius: 50%;
+  #view { right: 10px; } #toHome { left: 10px; }
+  .round {
+    position: absolute; top: 10px; width: 60px; height: 60px; border-radius: 50%;
     border: none; background: rgba(255,255,255,0.9); box-shadow: 0 2px 6px rgba(0,0,0,0.12);
     font-size: 11px; color: var(--sub); font-family: inherit; font-weight: 700;
     display: grid; place-items: center; padding: 6px 0; line-height: 1.1;
   }
-  #view svg { display: block; margin: 0 auto 1px; }
+  .round svg { display: block; margin: 0 auto 1px; }
 
   .btn {
     min-height: 64px; min-width: 64px; border: none; border-radius: 20px;
@@ -127,12 +128,32 @@
     #dots { margin-top: 3px; }
     #dots span { width: 10px; height: 10px; }
   }
-  /* インストールの案内（はじめの画面だけ） */
-  #install {
-    position: absolute; left: 10px; top: 10px; min-height: 60px; padding: 8px 16px; border: none; border-radius: 18px;
-    background: #e9435a; color: #fff; font: 800 16px/1.2 inherit; font-family: inherit; box-shadow: 0 4px 0 #b42c40;
+  /* 作品を選ぶ画面 */
+  #home {
+    position: fixed; inset: 0; z-index: 5; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    background: radial-gradient(ellipse at 50% 40%, var(--bg1) 0%, var(--bg2) 100%);
+    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    display: flex; flex-direction: column; gap: 12px;
   }
-  #install[hidden], body:not(.start) #install, #installHelp[hidden] { display: none; }
+  #home[hidden], #install[hidden], #installHelp[hidden] { display: none; }
+  .homeHead { display: flex; align-items: center; justify-content: space-between; min-height: 60px; gap: 12px; }
+  .homeHead h1 { margin: 0; font-size: clamp(24px, 3vw + 10px, 40px); font-weight: 800; letter-spacing: 0.06em; }
+  #install {
+    min-height: 60px; padding: 8px 18px; border: none; border-radius: 18px; background: #e9435a; color: #fff;
+    font-family: inherit; font-size: 16px; font-weight: 800; box-shadow: 0 4px 0 #b42c40;
+  }
+  #works { flex: 1; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-content: center; max-width: 1200px; width: 100%; margin: 0 auto; }
+  .card {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 10px 16px; min-width: 0;
+    background: #fff; border: none; border-radius: 22px; box-shadow: 0 5px 0 var(--back-d); color: var(--ink);
+    font-family: inherit; cursor: pointer; transition: transform .06s, box-shadow .06s; touch-action: manipulation;
+  }
+  .card:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--back-d); }
+  .card:focus-visible { outline: 4px solid var(--go); outline-offset: 2px; }
+  .card img { width: 100%; max-width: 220px; aspect-ratio: 1; object-fit: contain; }
+  .card .name { font-size: clamp(20px, 1.6vw + 10px, 30px); font-weight: 800; }
+  .lv { font-size: 14px; font-weight: 800; padding: 3px 14px; border-radius: 99px; }
+  .lv1 { background: #d9f2e3; color: #17693a; } .lv2 { background: #fff0c2; color: #7a5600; } .lv3 { background: #ffdce1; color: #a3203a; }
   #installHelp { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(61,47,37,0.5); padding: 16px; }
   #installHelp > div { background: #fff; border-radius: 22px; padding: 18px 24px; max-width: 440px; max-height: 100%; overflow: auto; }
   #installHelp h2 { margin: 0 0 6px; font-size: 20px; }
@@ -144,7 +165,7 @@
     pointer-events: none;
   }
   @media (orientation: portrait) and (max-width: 700px) {
-    #rotateHint { display: block; bottom: auto; top: 12px; }
+    #rotateHint { display: block; bottom: 54px; }
     .btn { flex-direction: column; gap: 2px; font-size: 17px; padding: 6px 4px; white-space: nowrap; }
   }
 </style>
@@ -161,14 +182,16 @@
 
   <div id="stage">
     <div id="pill"></div>
-    <button id="install" hidden>アプリを<br>いれる</button>
     <div id="done">できあがり！</div>
     <div id="legend">
       <span><svg width="44" height="8"><line x1="2" y1="4" x2="42" y2="4" stroke="#1f6fff" stroke-width="5" stroke-dasharray="9 6"/></svg>たにおり</span>
       <span><svg width="44" height="8"><line x1="2" y1="4" x2="42" y2="4" stroke="#e53935" stroke-width="5" stroke-dasharray="9 4 2 4"/></svg>やまおり</span>
     </div>
     <div id="rotateHint">スマホを よこに すると みやすいよ</div>
-    <button id="view" aria-label="みかたを もとに もどす">
+    <button id="toHome" class="round" aria-label="さくひんを えらぶ">
+      <span><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#8a6f5c" stroke-width="2.4" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg>えらぶ</span>
+    </button>
+    <button id="view" class="round" aria-label="みかたを もとに もどす">
       <span><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#8a6f5c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>もとの<br>むき</span>
     </button>
   </div>
@@ -185,6 +208,14 @@
     <span class="lbl">つぎへ</span>
     <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
   </button>
+
+  <div id="home">
+    <div class="homeHead">
+      <h1>なにを おる？</h1>
+      <button id="install" hidden>アプリを いれる</button>
+    </div>
+    <div id="works"></div>
+  </div>
 
   <div id="installHelp" hidden>
     <div>
@@ -203,7 +234,10 @@
 /*__THREE__*/
 </script>
 <script>
-/*__SIM__*/
+/*__ENGINE__*/
+</script>
+<script>
+/*__WORKS__*/
 </script>
 <script>
 /*__APP__*/
