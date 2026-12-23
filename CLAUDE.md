@@ -34,7 +34,10 @@
 
 ## 作品を足す手順
 1. `src/works/<id>.js` を作る（`inu.js` が一番簡単な見本）→ `LIST` に足す
-2. `node test/check.js <id>` で「すべて正常」になるまで直す
+2. `node test/check.js <id>` と `node test/layers.js <id>` が正常になるまで直す
 3. `node build.js && node tools/thumbs.js && node build.js`（見本の絵を作る）
 4. 各手順をブラウザで撮影して、資料の図と目で見比べる
 5. `node test/app.js` でアプリ全体を確かめる
+
+## 今わかっている問題と、次にやること
+`docs/bunseki.md` を最初に読む。
