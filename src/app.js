@@ -51,7 +51,9 @@
   const hemPos = new Float32Array(MAXX * 3), hemNor = new Float32Array(MAXX * 3), hemGeo = new T.BufferGeometry();
   hemGeo.setAttribute('position', new T.BufferAttribute(hemPos, 3).setUsage(T.DynamicDrawUsage));
   hemGeo.setAttribute('normal', new T.BufferAttribute(hemNor, 3).setUsage(T.DynamicDrawUsage));
-  const hemMesh = new T.Mesh(hemGeo, new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide }));
+  const hemCol = new Float32Array(MAXX * 3);
+  hemGeo.setAttribute('color', new T.BufferAttribute(hemCol, 3).setUsage(T.DynamicDrawUsage));
+  const hemMesh = new T.Mesh(hemGeo, new T.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: T.DoubleSide }));
   const shPos = new Float32Array(MAXX * 3), shCol = new Float32Array(MAXX * 4), shGeo = new T.BufferGeometry();
   shGeo.setAttribute('position', new T.BufferAttribute(shPos, 3).setUsage(T.DynamicDrawUsage));
   shGeo.setAttribute('color', new T.BufferAttribute(shCol, 4).setUsage(T.DynamicDrawUsage));
@@ -67,7 +69,7 @@
     let k = 0;
     for (const h of ph.hems(t)) {
       tmpN.crossVectors(tmpA.subVectors(h[1], h[0]), tmpB.subVectors(h[3], h[0])).normalize();
-      for (const i of [0, 1, 2, 0, 2, 3]) { h[i].toArray(hemPos, k * 3); tmpN.toArray(hemNor, k * 3); k++; }
+      for (const i of [0, 1, 2, 0, 2, 3]) { h[i].toArray(hemPos, k * 3); tmpN.toArray(hemNor, k * 3); hemCol.fill(1 - (h.dark || 0) * t, k * 3, k * 3 + 3); k++; }
     }
     hemGeo.setDrawRange(0, k);
     k = 0;

@@ -271,12 +271,28 @@ WORKS.push({
   const back = f => !f.tags.includes('neck') && !f.tags.includes('tail') && !f.tags.includes('petal') && f.c0.y > yw;
   // 羽の裏側：中央のすきま、左右の折り返しの段差
   const limb = f => f.tags.includes('neck') || f.tags.includes('tail');
-  const thick = {
+  const wingThick = {
     gap: 0.0034, shadow: 0.055, base: 1, skip: limb,
     sel: f => !limb(f) && (f.tags.includes('flap') || f.tags.includes('skite') || f.tags.includes('petal')),
     nudge: (f, q) => f.tags.includes('kite') && !f.tags.includes('flap') && Math.abs(q.x) < 1e-6 ? (f.c0.x > 0 ? 1 : -1) * 0.0022 * Math.min(1, (yTip - q.y) / 0.15) : 0,
   };
   const yTip = 2 - S2;
+  // 首・頭・しっぽ：背は丸く、反対がわは紙の束が2つに分かれて溝になる。先っぽは細いので厚みも減らす
+  //   sel: どの部分か、 gap: 1枚の厚み、 base: 溝の広さ（小さいほど広い）、 spine: 背の線、 deep/edge: 溝の底と ふちの暗さ
+  const bundle = (sel, gap, base, spine, deep, edge, seam) => ({
+    sel, skip: f => !sel(f), gap, base, seam, shadow: 0, round: true,
+    // 先っぽと、体にはさまる根もとでは うすくする
+    scale: ([u, v], q) => (0.35 + 0.65 * Math.min(1, Math.hypot(1 - Math.abs(u), 1 - Math.abs(v)) / 0.4))
+      * (0.25 + 0.75 * Math.min(1, Math.abs(side(q.x > 0 ? neckL : tailL, q)) / 0.22)),
+    inside: (f, q) => mix(deep, edge, Math.min(1, Math.abs(side(spine, q)) / 0.1)),
+  });
+  const isTail = f => f.tags.includes('tail'), isHead = f => f.tags.includes('head');
+  const thick = [
+    wingThick,
+    bundle(isTail, 0.0032, -0.6, lineAt(0, yP, 180 - neckA), 0.95, 0.4),
+    bundle(f => isNeck(f) && !isHead(f), 0.0028, -0.9, lineAt(0, yP, neckA), 0.9, 0.4),
+    bundle(isHead, 0.0022, -1, lineAt(Qh.x, Qh.y, headA), 0.7, 0.12, 0.8),
+  ];
   phase([roof(1), roof(-1)], { free: true, thin0: 0.35, thick, flush: back, duration: 2, path: (f, q, t) => formPath(f, q, 1, t) });
   },
 });
