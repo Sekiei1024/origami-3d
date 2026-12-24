@@ -179,7 +179,7 @@ function buildOrigami(THREE, recipe) {
           poly: polys[i], hidden: hiddenEdges(f, polys[i]), pos: t => q.map((p, k) => path(src, p, t, polys[i][k])),
           // 丸く曲げるとき：紙の厚みをつける向きを、点ごとになめらかに変える（面のさかいに すきまができない）
           normals: opt.normal ? t => q.map(p => opt.normal(src, p, t).multiplyScalar(n0)) : null,
-          s0: h0[i] * n0 * (opt.thin0 || 1), s1: opt.free ? h0[i] * n0 * 0.35 : h1[i] * nz(f.M),
+          s0: h0[i] * n0 * (opt.thin0 || 1), s1: opt.free ? h0[i] * n0 * 0.35 * (opt.flush && opt.flush(src) ? 0 : 1) : h1[i] * nz(f.M),
         };
       }),
     };

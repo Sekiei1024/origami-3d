@@ -215,6 +215,20 @@ WORKS.push({
     r.x *= m;
     return r;
   }
+  // 背中の頂点をつぶして、首としっぽの向きに短い平らな棟（むね）を作る。
+  // 頂点の両わきで内がわに折れていた紙が外へ開き、屋根のような形になる。
+  // 棟の長さは、紙が伸び縮みしない長さを計算で決める。
+  const ridge = -yw * (1 - Math.sqrt(1 - (FIN.puff / yw) ** 2)); // 棟の半分の長さ
+  const ridgeCut = m => mkLine(0, -ridge, -yw * m, yw + ridge);  // 棟のはしから 羽の付け根の角への折り線
+  function ridgeMap(q, m, sg, e) {
+    const at = (x, y) => bodyMap(v3(x, y), 1, sg, 1, false, e);
+    const T = v3(0, 0), E = v3(0, -ridge), O = v3(-yw, yw), I = v3(0, yw), p = v3(q.x * m, q.y);
+    const top = at(0, 0), out = at(-yw, yw), low = at(0, yw);
+    const end = at(0, -ridge).lerp(v3(ridge, top.y), e);
+    const r = side(ridgeCut(1), p) > 0 ? triMap(p, T, E, O, top, end, out) : triMap(p, E, I, O, end, low, out);
+    r.x *= m;
+    return r;
+  }
   // 頭と首の、手前の紙と奥の紙の間をあける（背の折り目はつながったまま、下がわが開く）
   function openHead(q, sg, isHead, e) {
     const om = FIN.headOpen * DEG * e, r = q.clone().sub(Qh);
@@ -242,6 +256,7 @@ WORKS.push({
       return v3(q.x, heightOf(yw, t, e) + l * cos(a), sg * (mix(PUFF, FIN.puff, e) * t + l * sin(a)));
     }
     const panel = T.includes('flap') || T.includes('skite') || T.includes('petal') || [0, 3, 4, 7].includes(f.sector);
+    if (!panel && e > 0 && f.c0.y > yw) return ridgeMap(q, m, sg, e);
     return bodyMap(q, m, sg, t, panel, e);
   }
   phase([{ cut: wLine, sel: bodyF }, { cut: hLine, sel: bodyF },
@@ -251,6 +266,9 @@ WORKS.push({
 
   // 14. できあがり：羽を少し上げ、背中をつぶして広げ、頭の紙の間をあける
   beginStep('できあがり！', '', { yaw: 50, pitch: 25 });
-  phase([], { free: true, thin0: 0.35, duration: 2, path: (f, q, t) => formPath(f, q, 1, t) });
+  const roof = m => ({ cut: ridgeCut(m), sel: (f, i) => bodyF(f) && inG(['Sa', 'Sb'], f) && !f.tags.includes('flap') && !f.tags.includes('skite') && i.c.y > yw && i.c.x * m > 0 });
+  // 背中は紙が1枚ずつになるので、厚みのすきまをなくして ふちをぴったり合わせる
+  const back = f => !f.tags.includes('neck') && !f.tags.includes('tail') && !f.tags.includes('petal') && f.c0.y > yw;
+  phase([roof(1), roof(-1)], { free: true, thin0: 0.35, flush: back, duration: 2, path: (f, q, t) => formPath(f, q, 1, t) });
   },
 });
