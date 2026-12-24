@@ -93,9 +93,10 @@
       const pts = WORK.facePoints(fr, t);
       tmpN.copy(pts.normal);
       for (let k = 1; k < pts.length - 1; k++) {
-        for (const p of [pts[0], pts[k], pts[k + 1]]) {
+        for (const v of [0, k, k + 1]) {
+          const p = pts[v], nv = pts.normals ? pts.normals[v] : tmpN;
           triPos[ti] = p.x; triPos[ti + 1] = p.y; triPos[ti + 2] = p.z;
-          triNor[ti] = tmpN.x; triNor[ti + 1] = tmpN.y; triNor[ti + 2] = tmpN.z;
+          triNor[ti] = nv.x; triNor[ti + 1] = nv.y; triNor[ti + 2] = nv.z;
           ti += 3;
         }
       }

@@ -187,7 +187,7 @@ WORKS.push({
   const width = y => y > yw ? -y : (y + S2) * nt; // 体の半分の幅
   const PUFF = 0.15, PUFFh = 0.05, PUFFl = 0.022, WING = 90;
   // 手順14の仕上げ（e: 0→1）で変える量。羽の角度・背中のつぶし具合・頭の開き具合は ここで調整する
-  const FIN = { wingUp: 28, puff: 0.195, puffH: 0.085, headOpen: 32, tail: 7 };
+  const FIN = { wingUp: 28, puff: 0.16, puffH: 0.075, headOpen: 32, tail: 7, ridge: 0.085, round: 0.5 };
   const mix = (a, b, e) => a + (b - a) * e;
   const bulge = (y, e) => {
     const top = mix(PUFF, FIN.puff, e), mid = mix(PUFFh, FIN.puffH, e);
@@ -217,8 +217,7 @@ WORKS.push({
   }
   // 背中の頂点をつぶして、首としっぽの向きに短い平らな棟（むね）を作る。
   // 頂点の両わきで内がわに折れていた紙が外へ開き、屋根のような形になる。
-  // 棟の長さは、紙が伸び縮みしない長さを計算で決める。
-  const ridge = -yw * (1 - Math.sqrt(1 - (FIN.puff / yw) ** 2)); // 棟の半分の長さ
+  const ridge = FIN.ridge; // 棟の半分の長さ
   const ridgeCut = m => mkLine(0, -ridge, -yw * m, yw + ridge);  // 棟のはしから 羽の付け根の角への折り線
   function ridgeMap(q, m, sg, e) {
     const at = (x, y) => bodyMap(v3(x, y), 1, sg, 1, false, e);
@@ -228,6 +227,37 @@ WORKS.push({
     const r = side(ridgeCut(1), p) > 0 ? triMap(p, T, E, O, top, end, out) : triMap(p, E, I, O, end, low, out);
     r.x *= m;
     return r;
+  }
+  // 背中の丸み：屋根形を、羽から羽へ かまぼこ型に曲げる。斜面の長さは変えないので紙は伸びない。
+  //   FIN.round: 0 = 平らな屋根形、1 = 完全なかまぼこ型（間の値では、頂上が少しとがる）
+  //   s: 棟からのきょり（0 = 棟、1 = 羽の付け根）。返すのは屋根形からのずれ
+  const vault = (() => {
+    const w = -yw, b = FIN.puff, h = Math.sqrt(w * w - b * b);
+    const a0 = Math.acos(b / w) * (1 - FIN.round); // 頂上での傾き
+    let lo = a0 + 0.001, hi = 3; // 斜面の長さ w、横はば b になる 付け根の傾きを探す
+    for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if ((sin(m) - sin(a0)) / (m - a0) > b / w) lo = m; else hi = m; }
+    const a1 = lo, R = w / (a1 - a0);
+    return s => { const a = a0 + (a1 - a0) * s; return { z: R * (sin(a) - sin(a0)) - b * s, y: R * (cos(a) - cos(a1)) - h * (1 - s) }; };
+  })();
+  const CURVE = 8; // 丸みの分け方の数
+  const inSide = f => [1, 2, 5, 6].includes(f.sector);
+  const sunkAt = q => side(ridgeCut(1), v3(Math.abs(q.x), q.y)) < 0;
+  const low = v3(0, yw);
+  const edgeAt = s => meet(ridgeCut(1), mkLine(-yw * s, 0, 0, 1)); // 棟のはしの折り線の上の点
+  function roundBack(p, f, q, sg, e) {
+    const x = Math.abs(q.x);
+    let s = Math.min(1, q.y / yw), k = 1;
+    if (inSide(f)) {
+      if (sunkAt(f.c0)) { // 内がわへ折れた紙は、丸くなった ふちに引っぱられる分だけ動く
+        const d = v3(x, q.y).sub(low);
+        if (d.length() < 1e-9) return p;
+        const E = meet(ridgeCut(1), through(low, v3(x, q.y)));
+        s = Math.min(1, Math.max(0, E.x / -yw)); k = d.length() / E.clone().sub(low).length();
+      } else s = Math.min(1, x / -yw);
+    }
+    const v = vault(s);
+    p.y += v.y * k * e; p.z += sg * v.z * k * e;
+    return p;
   }
   // 頭と首の、手前の紙と奥の紙の間をあける（背の折り目はつながったまま、下がわが開く）
   function openHead(q, sg, isHead, e) {
@@ -256,8 +286,9 @@ WORKS.push({
       return v3(q.x, heightOf(yw, t, e) + l * cos(a), sg * (mix(PUFF, FIN.puff, e) * t + l * sin(a)));
     }
     const panel = T.includes('flap') || T.includes('skite') || T.includes('petal') || [0, 3, 4, 7].includes(f.sector);
-    if (!panel && e > 0 && f.c0.y > yw) return ridgeMap(q, m, sg, e);
-    return bodyMap(q, m, sg, t, panel, e);
+    const onBack = e > 0 && f.c0.y > yw && !T.includes('flap') && !T.includes('petal');
+    const p = !panel && onBack ? ridgeMap(q, m, sg, e) : bodyMap(q, m, sg, t, panel, e);
+    return onBack ? roundBack(p, f, q, sg, e) : p;
   }
   phase([{ cut: wLine, sel: bodyF }, { cut: hLine, sel: bodyF },
     { cut: through(v3(0, yh), Pn), sel: (f, i) => bodyF(f) && i.c.x > 0 && i.c.y < yh, hidden: true },
@@ -287,12 +318,42 @@ WORKS.push({
     inside: (f, q) => mix(deep, edge, Math.min(1, Math.abs(side(spine, q)) / 0.1)),
   });
   const isTail = f => f.tags.includes('tail'), isHead = f => f.tags.includes('head');
+  // 背中：1枚の紙が羽の上に少しかぶさって浮き、その下の羽に影が落ちる。首としっぽの両わきの奥は暗い
+  const hump = f => !limb(f) && !f.tags.includes('petal') && !f.tags.includes('flap') && !f.tags.includes('skite') && f.c0.y > yw;
+  const inner = f => !limb(f) && !f.tags.includes('flap') && !f.tags.includes('skite') && [1, 2, 5, 6].includes(f.sector);
+  const right = f => (f.c0.x > 0 ? 1 : -1);
+  const sunk = f => inner(f) && f.c0.y > yw && side(ridgeCut(1), v3(Math.abs(f.c0.x), f.c0.y)) < 0; // 棟より内がわへ折れた所
+  const backThick = {
+    sel: f => hump(f) || (inner(f) && f.c0.y > yh), skip: f => !hump(f), sheet: true, smooth: true, gap: 0.007, base: 0, shadow: 0,
+    // 内がわへ続く紙は、下へ行くほど浮きを減らして なめらかにつなぐ
+    scale: (uv, q) => Math.max(0, Math.min(1, (q.y - yh) / (yw - yh))),
+    lip: f => (inner(f) ? 0 : 0.6),
+    paint: [
+      { sel: f => f.tags.includes('petal') && !f.tags.includes('kite') && !f.tags.includes('flap') && f.c0.y > yw, line: () => wLine, to: 0.055, dark: d => 0.85 * (1 - d) ** 2 },
+      { sel: sunk, line: f => ridgeCut(right(f)), to: Math.abs(side(ridgeCut(1), v3(0, yw))), n: 3, dark: d => 0.12 + 0.6 * d },
+      { sel: f => inner(f) && f.c0.y < yw, line: () => yAxis, to: -yw, n: 3, dark: d => 0.12 + 0.6 * (1 - d) },
+      // すきまの奥に見える紙の裏（白い面）は、影の色にする
+      { sel: f => !limb(f) && f.c0.y < yw, line: () => yAxis, to: 1, n: 1, white: true, dark: () => 1.25 },
+    ],
+  };
   const thick = [
+    backThick,
     wingThick,
     bundle(isTail, 0.0032, -0.6, lineAt(0, yP, 180 - neckA), 0.95, 0.4),
     bundle(f => isNeck(f) && !isHead(f), 0.0028, -0.9, lineAt(0, yP, neckA), 0.9, 0.4),
     bundle(isHead, 0.0022, -1, lineAt(Qh.x, Qh.y, headA), 0.7, 0.12, 0.8),
   ];
-  phase([roof(1), roof(-1)], { free: true, thin0: 0.35, thick, flush: back, duration: 2, path: (f, q, t) => formPath(f, q, 1, t) });
+  const plainBack = (f, i) => bodyF(f) && !['flap', 'skite', 'petal'].some(t => f.tags.includes(t)) && i.c.y > yw;
+  const curveCuts = [];
+  for (let k = 1; k < CURVE; k++) {
+    const s = k / CURVE, E = edgeAt(s);
+    curveCuts.push({ cut: mkLine(0, yw * s, 1, 0), hidden: true, sel: (f, i) => plainBack(f, i) && inG(['F', 'K'], f) });
+    for (const m of [1, -1]) {
+      const mine = (f, i) => plainBack(f, i) && inG(['Sa', 'Sb'], f) && i.c.x * m > 0;
+      curveCuts.push({ cut: mkLine(-yw * s * m, 0, 0, 1), hidden: true, sel: (f, i) => mine(f, i) && !sunkAt(i.c) });
+      curveCuts.push({ cut: through(low, v3(E.x * m, E.y)), hidden: true, sel: (f, i) => mine(f, i) && sunkAt(i.c) });
+    }
+  }
+  phase([roof(1), roof(-1), ...curveCuts], { free: true, thin0: 0.35, thick, flush: back, duration: 2, path: (f, q, t) => formPath(f, q, 1, t) });
   },
 });

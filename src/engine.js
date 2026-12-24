@@ -192,14 +192,19 @@ function buildOrigami(THREE, recipe) {
   // 重なった紙を1枚ずつ gap だけ離し、折り目の側面と、段差の下にできる影を作る。
   //   sel(f): 厚みをつける面、 skip(f): 枚数に数えない面、 base: 何枚目から数えるか、 nudge(f, q): ふちを少しずらす量
   //   round: 折り目の側面に丸みをつける、 scale(uv, q): 場所ごとの厚みの割合、 inside(f, q): 内がわの暗さ、 seam: 背の溝の暗さ
+  //   smooth: 面の境目をなめらかに見せる
+  //   sheet: 重なりではなく1枚の紙として、色の面のほうへ gap だけ浮かせる（lip(f): 浮いたふちの側面の暗さ）
+  //   paint: 影をつける所。line から to までの間を、dark(0〜1) の濃さで色の面に塗る（white: 白い面に塗る）
   // 場所ごとに設定を変えられるよう、設定を並べて渡す（ちがう設定の所どうしは、重なりを別々に数える）
   function addThickness(rec, polys, parts) {
+    const flat = polys.map((p, i) => p.map(([u, v]) => v3(u, v).applyMatrix4(faces[i].M0)));
+    const srcs = faces.map((f, i) => ({ tags: f.tags.slice(), sector: sectorOf(f), layer0: f.layer0, c0: centroidOf(flat[i]) }));
     const n = faces.length, key = p => Math.round(p[0] * 1e6) + ',' + Math.round(p[1] * 1e6);
-    const lv = new Array(n).fill(0), part = faces.map(f => parts.findIndex(p => p.sel(f)));
+    const lv = new Array(n).fill(0), part = srcs.map(f => parts.findIndex(p => p.sel(f)));
     parts.forEach((p, w) => {
-      const cnt = faces.map((f, i) => i).filter(i => !p.skip(faces[i]));
+      const cnt = faces.map((f, i) => i).filter(i => !p.skip(srcs[i]));
       const hs = heights(cnt.map(i => faces[i]), f => f.M0, f => f.layer0);
-      cnt.forEach((i, k) => { if (part[i] === w) lv[i] = Math.max(0, Math.abs(hs[k]) / DELTA - 0.5 - p.base); });
+      cnt.forEach((i, k) => { if (part[i] === w) lv[i] = p.sheet ? 1 : Math.max(0, Math.abs(hs[k]) / DELTA - 0.5 - p.base); });
     });
     const on = part.map(w => w >= 0), sg = faces.map(f => (f.layer0 >= 0 ? 1 : -1)), up = faces.map(f => (f.M0.elements[10] >= 0 ? 1 : -1));
     // 辺でとなり合う面
@@ -209,7 +214,8 @@ function buildOrigami(THREE, recipe) {
       if (!edges.has(e)) edges.set(e, []);
       edges.get(e).push([i, k]);
     }));
-    const flatJoint = (i, j) => on[i] && part[i] === part[j] && sg[i] === sg[j] && up[i] === up[j];
+    const sheet = i => on[i] && !!parts[part[i]].sheet, face = i => (sheet(i) ? -1 : up[i] * sg[i]);
+    const flatJoint = (i, j) => on[i] && part[i] === part[j] && (sheet(i) || (sg[i] === sg[j] && up[i] === up[j]));
     // 同じ点に集まる、折り返していない面どうしをまとめる → まとめて1つの厚みの向きを使う（すきまができない）
     const groups = new Map();
     const id = (i, k) => i * 100 + k, parent = new Map();
@@ -231,28 +237,36 @@ function buildOrigami(THREE, recipe) {
       p.forEach((a, i) => { const b = p[(i + 1) % p.length]; v.x += (a.y - b.y) * (a.z + b.z); v.y += (a.z - b.z) * (a.x + b.x); v.z += (a.x - b.x) * (a.y + b.y); });
       return v.normalize();
     };
-    let memoT = null, memo = null;
+    let memoT = null, memo = null, V = null;
     const all = t => {
       if (memoT === t) return memo;
       const P = zero.map(f => f(t)), N = P.map(newell);
       const O = P.map((p, i) => p.map(() => N[i].clone().multiplyScalar(oldS[i][0] + (oldS[i][1] - oldS[i][0]) * t)));
       groups.forEach(list => {
         const m = v3(0, 0);
-        list.forEach(([i]) => m.addScaledVector(N[i], up[i] * sg[i]));
+        list.forEach(([i]) => m.addScaledVector(N[i], face(i)));
         m.normalize();
         let h = 0, c = 1;
         const [i0, k0] = list[0], p0 = parts[part[i0]], sc = p0.scale ? p0.scale(polys[i0][k0], flat[i0][k0]) : 1;
-        list.forEach(([i]) => { h = Math.max(h, lv[i] * p0.gap * sc); c = Math.min(c, m.dot(N[i]) * up[i] * sg[i]); });
+        list.forEach(([i]) => { h = Math.max(h, lv[i] * p0.gap * sc); c = Math.min(c, m.dot(N[i]) * face(i)); });
         list.forEach(([i, k]) => O[i][k].lerp(m.clone().multiplyScalar(h / Math.max(0.5, c)), t));
       });
       faces.forEach((f, i) => { const nudge = on[i] && parts[part[i]].nudge; if (nudge) P[i].forEach((p, k) => { p.x += nudge(srcs[i], flat[i][k]) * t; }); });
       P.forEach((p, i) => p.forEach((q, k) => q.add(O[i][k])));
+      // 丸く曲げた紙は、となりの面と向きをならして なめらかに見せる（はっきりした折り目はそのまま残す）
+      V = P.map(() => null);
+      groups.forEach(list => {
+        if (!parts[part[list[0][0]]].smooth) return;
+        list.forEach(([i, k]) => {
+          const m = v3(0, 0);
+          list.forEach(([j]) => { if (N[i].dot(N[j]) > 0.75) m.add(N[j]); });
+          (V[i] = V[i] || [])[k] = m.normalize();
+        });
+      });
       memoT = t; memo = P;
       return P;
     };
-    const flat = polys.map((p, i) => p.map(([u, v]) => v3(u, v).applyMatrix4(faces[i].M0)));
-    const srcs = faces.map((f, i) => ({ tags: f.tags.slice(), layer0: f.layer0, c0: centroidOf(flat[i]) }));
-    rec.faces.forEach((fr, i) => { fr.raw = zero[i]; fr.pos = t => all(t)[i].map(q => q.clone()); fr.s0 = fr.s1 = 0; fr.normals = null; });
+    rec.faces.forEach((fr, i) => { fr.raw = zero[i]; fr.pos = t => all(t)[i].map(q => q.clone()); fr.s0 = fr.s1 = 0; fr.normals = null; fr.smooth = t => { all(t); return V[i]; }; });
     // 折り目の側面（はなれた2枚の紙のふちをつなぐ帯）
     const hems = [];
     edges.forEach(l => {
@@ -265,6 +279,8 @@ function buildOrigami(THREE, recipe) {
       h.round = on[i] && part[i] === part[j] && parts[part[i]].round;
       // 手前の束と奥の束をつなぐ背の折り目が奥まって、細い溝になる所
       h.seam = h.round && sg[i] !== sg[j] && parts[part[i]].seam;
+      const s = [i, j].find(sheet);
+      if (s != null && parts[part[s]].lip) h.lip = parts[part[s]].lip(srcs[s]);
       hems.push(h);
     });
     rec.hems = t => {
@@ -278,7 +294,7 @@ function buildOrigami(THREE, recipe) {
           out.push([a, b, b.clone().add(wb), a.clone().add(wa)], [d, c, c.clone().sub(wb), d.clone().sub(wa)]);
           return;
         }
-        if (!h.round) { out.push([a, b, c, d]); return; }
+        if (!h.round) { const q = [a, b, c, d]; q.dark = h.lip || 0; out.push(q); return; }
         // 折り目の丸み：側面を4つに分けて、外へふくらませる
         const e = b.clone().sub(a).normalize(), dir = p => { const v = a.clone().sub(centroidOf(p)); return v.addScaledVector(e, -v.dot(e)).normalize(); };
         const o = dir(P[h[0][0]]).add(dir(P[h[2][0]])).normalize();
@@ -369,11 +385,31 @@ function buildOrigami(THREE, recipe) {
         }
       });
     });
+    parts.forEach(p => (p.paint || []).forEach(({ sel, line, to, dark, n: bands = 6, white }) => {
+      faces.forEach((f, i) => {
+        if (!sel(srcs[i])) return;
+        const dd = q => Math.abs(side(line(srcs[i]), q));
+        for (let m = 1; m < flat[i].length - 1; m++) {
+          const T = [flat[i][0], flat[i][m], flat[i][m + 1]];
+          if (Math.abs((T[1].x - T[0].x) * (T[2].y - T[0].y) - (T[1].y - T[0].y) * (T[2].x - T[0].x)) < 1e-9) continue;
+          for (let z = 0; z < bands; z++) {
+            const cut = (poly, lim, keep) => {
+              const o = [];
+              poly.forEach((a, k) => { const b = poly[(k + 1) % poly.length], x = (dd(a) - lim) * keep, y = (dd(b) - lim) * keep; if (x >= 0) o.push(a); if (x * y < 0) o.push(a.clone().lerp(b, x / (x - y))); });
+              return o;
+            };
+            const q = cut(cut(T, to * z / bands, 1), to * (z + 1) / bands, -1);
+            if (q.length < 3) continue;
+            shades.push({ j: i, paper: true, white, idx: [0, m, m + 1], bary: q.map(x => triMap(x, T[0], T[1], T[2], v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1))), dark: q.map(x => dark(Math.min(1, dd(x) / to), srcs[i], x)) });
+          }
+        }
+      });
+    }));
     rec.shades = t => {
       const P = all(t);
       return shades.map(s => {
         const T = s.idx.map(k => P[s.j][k]);
-        const nrm = newell(P[s.j]).multiplyScalar(up[s.j] * sg[s.j] * parts[part[s.j]].gap * 0.12 * (s.back ? -1 : 1));
+        const nrm = newell(P[s.j]).multiplyScalar(s.paper ? (s.white ? 0.0004 : -0.0004) : up[s.j] * sg[s.j] * parts[part[s.j]].gap * 0.12 * (s.back ? -1 : 1));
         return { out: nrm.clone(), p: s.bary.map(b => v3(0, 0).addScaledVector(T[0], b.x).addScaledVector(T[1], b.y).addScaledVector(T[2], b.z).add(nrm)), dark: s.dark.map(x => x * t) };
       });
     };
@@ -572,6 +608,7 @@ function buildOrigami(THREE, recipe) {
     const each = fr.normals && fr.normals(t);
     p.forEach((q, i) => q.addScaledVector(each ? each[i] : n, s));
     p.normal = n;
+    p.normals = fr.smooth ? fr.smooth(t) : null;
     return p;
   }
 
