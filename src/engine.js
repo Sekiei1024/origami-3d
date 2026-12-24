@@ -183,9 +183,163 @@ function buildOrigami(THREE, recipe) {
         };
       }),
     };
+    if (opt.thick) addThickness(rec, polys, opt.thick);
     cur.phases.push(rec);
     return rec;
   }
+
+  // ---------- 紙の厚み ----------
+  // 重なった紙を1枚ずつ gap だけ離し、折り目の側面と、段差の下にできる影を作る。
+  //   sel(f): 厚みをつける面、 skip(f): 枚数に数えない面、 base: 何枚目から数えるか、 nudge(f, q): ふちを少しずらす量
+  function addThickness(rec, polys, { sel, skip, base, gap, shadow, nudge }) {
+    const n = faces.length, key = p => Math.round(p[0] * 1e6) + ',' + Math.round(p[1] * 1e6);
+    const cnt = faces.map((f, i) => i).filter(i => !skip(faces[i]));
+    const hs = heights(cnt.map(i => faces[i]), f => f.M0, f => f.layer0);
+    const lv = new Array(n).fill(0);
+    cnt.forEach((i, k) => { lv[i] = Math.max(0, Math.abs(hs[k]) / DELTA - 0.5 - base); });
+    const on = faces.map(sel), sg = faces.map(f => (f.layer0 >= 0 ? 1 : -1)), up = faces.map(f => (f.M0.elements[10] >= 0 ? 1 : -1));
+    // 辺でとなり合う面
+    const edges = new Map();
+    polys.forEach((p, i) => p.forEach((a, k) => {
+      const e = [key(a), key(p[(k + 1) % p.length])].sort().join('|');
+      if (!edges.has(e)) edges.set(e, []);
+      edges.get(e).push([i, k]);
+    }));
+    const flatJoint = (i, j) => on[i] && on[j] && sg[i] === sg[j] && up[i] === up[j];
+    // 同じ点に集まる、折り返していない面どうしをまとめる → まとめて1つの厚みの向きを使う（すきまができない）
+    const groups = new Map();
+    const id = (i, k) => i * 100 + k, parent = new Map();
+    const find = x => { while (parent.get(x) !== x) x = parent.get(x); return x; };
+    polys.forEach((p, i) => { if (on[i]) p.forEach((q, k) => parent.set(id(i, k), id(i, k))); });
+    edges.forEach(l => {
+      if (l.length !== 2 || !flatJoint(l[0][0], l[1][0])) return;
+      const [[i, k], [j]] = l;
+      for (const kk of [k, (k + 1) % polys[i].length]) {
+        const m = polys[j].findIndex(q => key(q) === key(polys[i][kk]));
+        parent.set(find(id(i, kk)), find(id(j, m)));
+      }
+    });
+    parent.forEach((_, x) => { const r = find(x); if (!groups.has(r)) groups.set(r, []); groups.get(r).push([Math.floor(x / 100), x % 100]); });
+    const zero = rec.faces.map(fr => fr.pos);
+    const oldS = rec.faces.map(fr => [fr.s0, fr.s1]);
+    const newell = p => {
+      const v = v3(0, 0);
+      p.forEach((a, i) => { const b = p[(i + 1) % p.length]; v.x += (a.y - b.y) * (a.z + b.z); v.y += (a.z - b.z) * (a.x + b.x); v.z += (a.x - b.x) * (a.y + b.y); });
+      return v.normalize();
+    };
+    let memoT = null, memo = null;
+    const all = t => {
+      if (memoT === t) return memo;
+      const P = zero.map(f => f(t)), N = P.map(newell);
+      const O = P.map((p, i) => p.map(() => N[i].clone().multiplyScalar(oldS[i][0] + (oldS[i][1] - oldS[i][0]) * t)));
+      groups.forEach(list => {
+        const m = v3(0, 0);
+        list.forEach(([i]) => m.addScaledVector(N[i], up[i] * sg[i]));
+        m.normalize();
+        let h = 0, c = 1;
+        list.forEach(([i]) => { h = Math.max(h, lv[i] * gap); c = Math.min(c, m.dot(N[i]) * up[i] * sg[i]); });
+        list.forEach(([i, k]) => O[i][k].lerp(m.clone().multiplyScalar(h / Math.max(0.5, c)), t));
+      });
+      if (nudge) faces.forEach((f, i) => { if (on[i]) P[i].forEach((p, k) => { p.x += nudge(srcs[i], flat[i][k]) * t; }); });
+      P.forEach((p, i) => p.forEach((q, k) => q.add(O[i][k])));
+      memoT = t; memo = P;
+      return P;
+    };
+    const flat = polys.map((p, i) => p.map(([u, v]) => v3(u, v).applyMatrix4(faces[i].M0)));
+    const srcs = faces.map((f, i) => ({ tags: f.tags.slice(), layer0: f.layer0, c0: centroidOf(flat[i]) }));
+    rec.faces.forEach((fr, i) => { fr.raw = zero[i]; fr.pos = t => all(t)[i].map(q => q.clone()); fr.s0 = fr.s1 = 0; fr.normals = null; });
+    // 折り目の側面（はなれた2枚の紙のふちをつなぐ帯）
+    const hems = [];
+    edges.forEach(l => {
+      if (l.length !== 2) return;
+      const [[i, k], [j]] = l;
+      if ((!on[i] && !on[j]) || flatJoint(i, j)) return;
+      const a = polys[i][k], b = polys[i][(k + 1) % polys[i].length];
+      const ja = polys[j].findIndex(q => key(q) === key(a)), jb = polys[j].findIndex(q => key(q) === key(b));
+      hems.push([[i, k], [i, (k + 1) % polys[i].length], [j, jb], [j, ja]]);
+    });
+    rec.hems = t => { const P = all(t); return hems.map(h => h.map(([i, k]) => P[i][k])); };
+    // 段差の下の影：上の紙のふちから外へ shadow の幅だけ、下の紙の上に落とす
+    const clip = (poly, a, b) => {
+      const s = q => (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x), out = [];
+      poly.forEach((p, i) => { const q = poly[(i + 1) % poly.length], x = s(p), y = s(q); if (x >= 0) out.push(p); if (x * y < 0) out.push(p.clone().lerp(q, x / (x - y))); });
+      return out;
+    };
+    const within = (q, P) => {
+      let s = 0;
+      for (let i = 0; i < P.length; i++) {
+        const a = P[i], b = P[(i + 1) % P.length], c = (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+        if (Math.abs(c) < 1e-10) continue;
+        if (s && Math.sign(c) !== s) return false;
+        s = Math.sign(c);
+      }
+      return true;
+    };
+    const mid0 = (a, b) => a.clone().add(b).multiplyScalar(0.5);
+    const shades = [];
+    edges.forEach(l => {
+      for (const [i, k] of l) {
+        const o = l.length === 2 ? l.find(x => x[0] !== i) : null;
+        if (!on[i] || (o && flatJoint(i, o[0]))) continue;
+        const p = flat[i], a = p[k], b = p[(k + 1) % p.length], c = centroidOf(p);
+        const d = b.clone().sub(a), len = d.length(); if (len < 1e-6) continue; d.divideScalar(len);
+        const nn = v3(-d.y, d.x); if (c.clone().sub(a).dot(nn) > 0) nn.negate();
+        // 突き合わせのすきま：下の紙が細く見える所を暗くする
+        if (nudge && nudge(srcs[i], mid0(a, b))) {
+          faces.forEach((f, j) => {
+            if (!on[j] || sg[j] !== sg[i] || lv[j] !== lv[i] - 1) return;
+            for (let m = 1; m < flat[j].length - 1; m++) {
+              const T = [flat[j][0], flat[j][m], flat[j][m + 1]];
+              const ar = (T[1].x - T[0].x) * (T[2].y - T[0].y) - (T[1].y - T[0].y) * (T[2].x - T[0].x);
+              if (Math.abs(ar) < 1e-9) continue;
+              const ccw = ar > 0 ? T : [T[0], T[2], T[1]];
+              let q = [a, b, b.clone().addScaledVector(nn, -0.006), a.clone().addScaledVector(nn, -0.006)].map(x => x.clone());
+              for (let e = 0; e < 3 && q.length > 2; e++) q = clip(q, ccw[e], ccw[(e + 1) % 3]);
+              if (q.length > 2) shades.push({ j, idx: [0, m, m + 1], bary: q.map(x => triMap(x, T[0], T[1], T[2], v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1))), dark: q.map(() => 1.25) });
+            }
+          });
+          continue;
+        }
+        // 外から見えている段差だけに影をつける
+        const mid = a.clone().add(b).multiplyScalar(0.5), topAt = q => {
+          let best = -1;
+          for (let j = 0; j < n; j++) if (on[j] && sg[j] === sg[i] && (best < 0 || lv[j] > lv[best]) && within(q, flat[j])) best = j;
+          return best;
+        };
+        const inn = topAt(mid.clone().addScaledVector(nn, -2e-3)), out = topAt(mid.clone().addScaledVector(nn, 2e-3));
+        if (inn < 0 || out < 0 || lv[inn] > lv[i] + 0.5 || lv[out] > lv[i] - 0.5) continue;
+        for (let j = 0; j < n; j++) {
+          if (!on[j] || sg[j] !== sg[i] || lv[j] >= lv[i] - 0.5) continue;
+          const drop = Math.min(4, lv[i] - lv[j]), w = shadow * (0.5 + drop / 8);
+          for (let m = 1; m < flat[j].length - 1; m++) {
+            let T = [flat[j][0], flat[j][m], flat[j][m + 1]];
+            const ar = (T[1].x - T[0].x) * (T[2].y - T[0].y) - (T[1].y - T[0].y) * (T[2].x - T[0].x);
+            if (Math.abs(ar) < 1e-9) continue;
+            const ccw = ar > 0 ? T : [T[0], T[2], T[1]];
+            // ふちに近いほど濃く、なめらかに消えるよう、帯を細く分ける
+            const BAND = 5;
+            for (let z = 0; z < BAND; z++) {
+              const w0 = w * z / BAND, w1 = w * (z + 1) / BAND;
+              let q = [a.clone().addScaledVector(nn, w0), b.clone().addScaledVector(nn, w0), b.clone().addScaledVector(nn, w1), a.clone().addScaledVector(nn, w1)];
+              for (let e = 0; e < 3 && q.length > 2; e++) q = clip(q, ccw[e], ccw[(e + 1) % 3]);
+              if (q.length < 3) continue;
+              const bary = q.map(x => triMap(x, T[0], T[1], T[2], v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1)));
+              shades.push({ j, idx: [0, m, m + 1], bary, dark: q.map(x => Math.max(0, 1 - x.clone().sub(a).dot(nn) / w) ** 2.2 * Math.min(1, 0.55 + drop * 0.12)) });
+            }
+          }
+        }
+      }
+    });
+    rec.shades = t => {
+      const P = all(t);
+      return shades.map(s => {
+        const T = s.idx.map(k => P[s.j][k]);
+        const nrm = newell(P[s.j]).multiplyScalar(up[s.j] * sg[s.j] * gap * 0.12);
+        return { out: nrm.clone(), p: s.bary.map(b => v3(0, 0).addScaledVector(T[0], b.x).addScaledVector(T[1], b.y).addScaledVector(T[2], b.z).add(nrm)), dark: s.dark.map(x => x * t) };
+      });
+    };
+  }
+
   function phase(ops, opt) {
     opt = opt || {};
     faces.forEach(f => { f.M0 = f.M.clone(); f.layer0 = f.layer; f.chain = []; });

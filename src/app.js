@@ -46,6 +46,41 @@
   const lines = new T.LineSegments(lineGeo, new T.LineBasicMaterial({ color: 0x6b5a4a, transparent: true, opacity: 0.55 }));
   lines.frustumCulled = false;
   scene.add(lines);
+  // 紙の厚みの側面と、段差の下の影
+  const MAXX = 24000;
+  const hemPos = new Float32Array(MAXX * 3), hemNor = new Float32Array(MAXX * 3), hemGeo = new T.BufferGeometry();
+  hemGeo.setAttribute('position', new T.BufferAttribute(hemPos, 3).setUsage(T.DynamicDrawUsage));
+  hemGeo.setAttribute('normal', new T.BufferAttribute(hemNor, 3).setUsage(T.DynamicDrawUsage));
+  const hemMesh = new T.Mesh(hemGeo, new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide }));
+  const shPos = new Float32Array(MAXX * 3), shCol = new Float32Array(MAXX * 4), shGeo = new T.BufferGeometry();
+  shGeo.setAttribute('position', new T.BufferAttribute(shPos, 3).setUsage(T.DynamicDrawUsage));
+  shGeo.setAttribute('color', new T.BufferAttribute(shCol, 4).setUsage(T.DynamicDrawUsage));
+  const shMesh = new T.Mesh(shGeo, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.FrontSide }));
+  hemMesh.frustumCulled = shMesh.frustumCulled = false;
+  shMesh.renderOrder = 2;
+  scene.add(hemMesh, shMesh);
+  const drawn = { ph: null, t: -1 };
+  function drawThickness(ph, t) {
+    hemMesh.visible = shMesh.visible = !!ph.hems;
+    if (!ph.hems || (drawn.ph === ph && drawn.t === t)) return; // 止まっている間は計算し直さない
+    drawn.ph = ph; drawn.t = t;
+    let k = 0;
+    for (const h of ph.hems(t)) {
+      tmpN.crossVectors(tmpA.subVectors(h[1], h[0]), tmpB.subVectors(h[3], h[0])).normalize();
+      for (const i of [0, 1, 2, 0, 2, 3]) { h[i].toArray(hemPos, k * 3); tmpN.toArray(hemNor, k * 3); k++; }
+    }
+    hemGeo.setDrawRange(0, k);
+    k = 0;
+    for (const s of ph.shades(t)) for (let m = 1; m < s.p.length - 1; m++) {
+      tmpN.crossVectors(tmpA.subVectors(s.p[m], s.p[0]), tmpB.subVectors(s.p[m + 1], s.p[0]));
+      const order = tmpN.dot(s.out) > 0 ? [0, m, m + 1] : [0, m + 1, m]; // 羽の外がわからだけ見えるようにする
+      for (const i of order) {
+      s.p[i].toArray(shPos, k * 3); shCol.set([0.16, 0.01, 0.04, s.dark[i] * 0.72], k * 4); k++;
+      }
+    }
+    shGeo.setDrawRange(0, k);
+    for (const g of [hemGeo, shGeo]) for (const a of Object.values(g.attributes)) a.needsUpdate = true;
+  }
   const guideGroup = new T.Group();
   scene.add(guideGroup);
 
@@ -277,6 +312,7 @@
     }
     drawPhase(curPhase, t);
     drawMarks(curPhase, t);
+    drawThickness(curPhase, t);
     updateCamera(dt, false);
     renderer.render(scene, camera);
   }
@@ -372,6 +408,8 @@
     dots.replaceChildren(...Array.from({ length: N + 1 }, () => document.createElement('span')));
     frontMesh.material.color.setHex(w.paper.front);
     backMesh.material.color.setHex(w.paper.back);
+    hemMesh.material.color.setHex(w.paper.back);
+    stepIdx = 0; curPhase = null; // 前の作品の手順を持ちこさない
     btnView.click();
     view.yaw = -16; view.pitch = 14;
     resize();

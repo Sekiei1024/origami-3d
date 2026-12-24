@@ -39,6 +39,13 @@ const shown = (p, want) => p.waitForSelector('#works', { state: want ? 'visible'
     ok(`${id}: エラーなし`, p.errs.length === 0); if (p.errs.length) console.log(p.errs);
     await c.close();
   }));
+  { // 作品から別の作品へ直接切り替える
+    const { c, p } = await open({ serviceWorkers: 'block' });
+    await p.goto(U + '#tsuru'); await p.evaluate(() => window.__origami.goStep(14)); await p.waitForTimeout(300);
+    await p.evaluate(() => { location.hash = 'inu'; }); await p.waitForTimeout(300); await p.click('#next');
+    ok('別の作品へ直接切り替えられる', await p.textContent('#capNum') === '1' && p.errs.length === 0);
+    await c.close();
+  }
   const { c, p } = await open({});
   await p.goto(U); await p.evaluate(() => navigator.serviceWorker.ready);
   const cd = await c.newCDPSession(p);

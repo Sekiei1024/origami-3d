@@ -25,12 +25,12 @@ for (const w of WORKS.filter(w => !only || w.id === only)) {
   const o = buildOrigami(THREE, w.recipe);
   let prev = null;
   [{ phases: [o.step0] }, ...o.steps].forEach((s, si) => s.phases.forEach((ph, pi) => {
-    let gap = 0, st = 0, np = 0, when = '';
+    let gap = 0, st = 0, thick = 0, np = 0, when = '';
     const N = ph.faces.length > 200 ? 12 : 50;
     for (let ti = 0; ti <= N; ti++) {
       const t = ti / N, at = new Map();
       ph.faces.forEach(f => {
-        const p = f.pos(t);
+        const p = (f.raw || f.pos)(t); // 紙の厚みを足す前の場所で調べる
         p.forEach((q, k) => {
           if (!isFinite(q.x + q.y + q.z)) throw new Error('NaN ' + w.id + ' ' + si);
           const kk = key(f.poly[k]);
@@ -44,13 +44,21 @@ for (const w of WORKS.filter(w => !only || w.id === only)) {
         if (i !== j && B[i].intersectsBox(B[j]) && pierce(P[i], P[j], 0.012)) { np++; when = when || t + ` ${i}/${j}`; }
       }
     }
-    const box = (ph, t) => new THREE.Box3().setFromPoints(ph.faces.flatMap(f => f.pos(t)));
+    if (ph.hems) { // 厚みをつけた所：つながった紙どうしが、重なりの厚みより離れていないか
+      for (const t of [0.25, 0.5, 0.75, 1]) {
+        const at = new Map();
+        ph.faces.forEach(f => f.pos(t).forEach((q, k) => { const kk = key(f.poly[k]); if (!at.has(kk)) at.set(kk, []); at.get(kk).push(q); }));
+        at.forEach(l => l.forEach(q => { thick = Math.max(thick, q.distanceTo(l[0])); }));
+        if (![...ph.hems(t).flat(), ...ph.shades(t).flatMap(s => s.p)].every(q => isFinite(q.x + q.y + q.z))) throw new Error('NaN 厚み ' + w.id);
+      }
+    }
+    const box = (ph, t) => new THREE.Box3().setFromPoints(ph.faces.flatMap(f => (f.raw || f.pos)(t)));
     let jump = 0;
     if (prev) { const a = box(prev, 1), b = box(ph, 0); jump = a.min.distanceTo(b.min) + a.max.distanceTo(b.max); }
     prev = ph;
-    const ng = gap > 1e-4 || jump > 1e-3 || np || st > 0.1;
+    const ng = gap > 1e-4 || jump > 1e-3 || np || st > 0.1 || thick > 0.035;
     if (ng) bad++;
-    if (ng || only) console.log(`${w.name} 手順${si}-${pi} 面${ph.faces.length} ずれ${gap.toFixed(4)} 伸び${st.toFixed(3)} とび${jump.toFixed(4)} すり抜け${np} ${when}${ng ? ' ←異常' : ''}`);
+    if (ng || only) console.log(`${w.name} 手順${si}-${pi} 面${ph.faces.length} ずれ${gap.toFixed(4)} 伸び${st.toFixed(3)} とび${jump.toFixed(4)} すり抜け${np} ${when}${ph.hems ? ' 厚み' + thick.toFixed(3) : ''}${ng ? ' ←異常' : ''}`);
   }));
   console.log(`${w.name}: ${o.steps.length}手順を検査しました`);
 }

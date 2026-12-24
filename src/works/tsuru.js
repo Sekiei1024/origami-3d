@@ -94,8 +94,8 @@ WORKS.push({
       return r;
     };
     phase([
-      { split: fg, sel: (f, i) => fg(f) && side(kiteR, i.c) < 0, line: kiteR, dir: 'mountain', layer: f => f.layer - 0.25, guide: false },
-      { split: fg, sel: (f, i) => fg(f) && side(kiteL, i.c) > 0, line: kiteL, dir: 'mountain', layer: f => f.layer - 0.25, guide: false },
+      { split: fg, sel: (f, i) => fg(f) && side(kiteR, i.c) < 0, line: kiteR, dir: 'mountain', layer: f => f.layer - 0.25, guide: false, mark: 'kite' },
+      { split: fg, sel: (f, i) => fg(f) && side(kiteL, i.c) > 0, line: kiteL, dir: 'mountain', layer: f => f.layer - 0.25, guide: false, mark: 'kite' },
       { split: sg, sel: (f, i) => sg(f) && side(kiteR, i.c) < 0, line: kiteR, dir: 'valley', guide: false, mark: 'skite' },
       { split: sg, sel: (f, i) => sg(f) && side(kiteL, i.c) > 0, line: kiteL, dir: 'valley', guide: false, mark: 'skite' },
       { split: fg, sel: (f, i) => fg(f) && i.c.y < yh, line: hLine, dir: 'valley', mark: 'petal' },
@@ -269,6 +269,14 @@ WORKS.push({
   const roof = m => ({ cut: ridgeCut(m), sel: (f, i) => bodyF(f) && inG(['Sa', 'Sb'], f) && !f.tags.includes('flap') && !f.tags.includes('skite') && i.c.y > yw && i.c.x * m > 0 });
   // 背中は紙が1枚ずつになるので、厚みのすきまをなくして ふちをぴったり合わせる
   const back = f => !f.tags.includes('neck') && !f.tags.includes('tail') && !f.tags.includes('petal') && f.c0.y > yw;
-  phase([roof(1), roof(-1)], { free: true, thin0: 0.35, flush: back, duration: 2, path: (f, q, t) => formPath(f, q, 1, t) });
+  // 羽の裏側：中央のすきま、左右の折り返しの段差
+  const limb = f => f.tags.includes('neck') || f.tags.includes('tail');
+  const thick = {
+    gap: 0.0034, shadow: 0.055, base: 1, skip: limb,
+    sel: f => !limb(f) && (f.tags.includes('flap') || f.tags.includes('skite') || f.tags.includes('petal')),
+    nudge: (f, q) => f.tags.includes('kite') && !f.tags.includes('flap') && Math.abs(q.x) < 1e-6 ? (f.c0.x > 0 ? 1 : -1) * 0.0022 * Math.min(1, (yTip - q.y) / 0.15) : 0,
+  };
+  const yTip = 2 - S2;
+  phase([roof(1), roof(-1)], { free: true, thin0: 0.35, thick, flush: back, duration: 2, path: (f, q, t) => formPath(f, q, 1, t) });
   },
 });
